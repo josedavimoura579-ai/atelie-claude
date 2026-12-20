@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: atelie-claude
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: ATELIE_TOKEN
+        generateValue: true
