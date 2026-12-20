@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Ateliê do Claude</title>
+<!--ATELIE_SERVER-->
+<meta name="claude:search" content="Protótipo de aplicativo de desenho para celular e computador, com pincel, borracha, balde de tinta, linhas, retângulos, elipses, conta-gotas, camadas, desfazer e refazer. Tem um painel de conexão com comandos em JSON que uma IA pode usar para desenhar e para ver a tela. Parece um app de pintura digital simples, estilo Paint ou Procreate básico.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#e8e4dc,#15161a);--panel:light-dark(#fbfaf7,#22242a);--ink:light-dark(#1b1c20,#eceae4);--mut:light-dark(#66645f,#a3a198);--line:light-dark(#d5d0c6,#363840);--acc:#ff5a36;--accInk:#fff}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Rubik,system-ui,sans-serif;overflow-x:clip}
+button,input,select,textarea{font:inherit;color:inherit}
+button{min-height:44px;border:1px solid var(--line);background:var(--panel);border-radius:12px;padding:0 14px;cursor:pointer}
+button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+button[aria-pressed=true]{background:var(--acc);color:var(--accInk);border-color:var(--acc)}
+button:disabled{opacity:.4}
+.scroll{overflow-x:auto}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{display:flex;align-items:center;gap:8px;padding:10px 14px;max-width:1240px;margin:0 auto}
+h1{font-size:20px;font-weight:800;margin:0;flex:1;line-height:1.1}
+h1 small{display:block;font-size:13px;font-weight:400;color:var(--mut)}
+</style>
+<header>
+  <h1>Ateliê do Claude <small id="conn">Claude: desconectado</small></h1>
+  <button id="undo" aria-label="Desfazer">↶</button>
+  <button id="redo" aria-label="Refazer">↷</button>
+  <button id="export">Salvar</button>
+</header>
+
+<style>
+main{max-width:1240px;margin:0 auto;padding:0 14px 24px;display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:900px){main{grid-template-columns:minmax(0,1fr) 360px;align-items:start}}
+#stage{position:relative;width:min(100%,72vh);aspect-ratio:1;margin:0 auto;border-radius:14px;overflow:hidden;box-shadow:0 2px 0 var(--line),0 10px 30px rgba(0,0,0,.18);background:#fff}
+#stage canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+.bar{display:flex;gap:8px;padding:2px 0 6px}
+.bar button{flex:none;white-space:nowrap}
+.opts{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:10px 12px}
+.sw{display:flex;gap:6px;flex-wrap:wrap}
+.sw button{width:32px;height:32px;min-height:32px;padding:0;border-radius:50%;border:2px solid var(--line)}
+.sw button[aria-pressed=true]{outline:3px solid var(--acc);outline-offset:2px}
+#color{width:44px;height:36px;border:0;padding:0;background:none}
+label.rng{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--mut)}
+label.rng input{width:120px;accent-color:var(--acc)}
+label.chk{display:flex;align-items:center;gap:6px;font-size:14px;color:var(--mut)}
+</style>
+<main>
+<section>
+  <div id="stage"><canvas id="view"></canvas><canvas id="over"></canvas></div>
+  <div class="bar scroll" id="tools" role="toolbar" aria-label="Ferramentas" style="margin-top:12px"></div>
+  <div class="opts">
+    <div class="sw" id="swatches"></div>
+    <input type="color" id="color" value="#1b1c20" aria-label="Cor personalizada">
+    <label class="rng">Tamanho <input type="range" id="size" min="1" max="120" value="12"><span id="sizeV">12</span></label>
+    <label class="rng">Opacidade <input type="range" id="alpha" min="5" max="100" value="100"><span id="alphaV">100%</span></label>
+    <label class="chk"><input type="checkbox" id="fillShape"> Formas preenchidas</label>
+  </div>
+</section>
+
+<style>
+aside{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px}
+.tabs{display:flex;gap:6px;margin-bottom:10px}
+.tabs button{flex:1}
+.layers{list-style:none;margin:0 0 10px;padding:0;display:grid;gap:6px}
+.layers li{display:flex;gap:6px;align-items:center}
+.layers li .nm{flex:1;text-align:start;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.layers li .nm[aria-pressed=true]{background:color-mix(in srgb,var(--acc) 18%,var(--panel));color:var(--ink)}
+.eye{width:44px;padding:0}
+.row{display:flex;gap:6px;flex-wrap:wrap}
+textarea{width:100%;min-height:170px;font:13px/1.45 ui-monospace,Menlo,monospace;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px;resize:vertical}
+#log{font:13px/1.45 ui-monospace,Menlo,monospace;background:var(--bg);border-radius:10px;padding:8px 10px;max-height:140px;overflow:auto;white-space:pre-wrap;margin-top:8px;color:var(--mut)}
+#peek{display:block;width:100%;border-radius:10px;margin-top:8px;border:1px solid var(--line)}
+p.note{font-size:14px;color:var(--mut);margin:0 0 8px}
+</style>
+<aside>
+  <div class="tabs">
+    <button id="tabL" aria-pressed="true">Camadas</button>
+    <button id="tabA" aria-pressed="false">Conexão Claude</button>
+  </div>
+  <div id="paneL">
+    <ul class="layers" id="layers"></ul>
+    <div class="row">
+      <button id="lAdd">+ Nova</button>
+      <button id="lUp" aria-label="Subir camada">▲</button>
+      <button id="lDown" aria-label="Descer camada">▼</button>
+      <button id="lDel">Excluir</button>
+      <button id="lClear">Limpar</button>
+    </div>
+  </div>
+  <div id="paneA" hidden>
+    <p class="note">Estas são as "mãos" e os "olhos": comandos JSON que o servidor MCP vai repassar. Teste aqui antes de conectar.</p>
+    <textarea id="cmd" spellcheck="false" aria-label="Comandos JSON"></textarea>
+    <div class="row" style="margin-top:8px">
+      <button id="run">Executar</button>
+      <button id="look">Ver tela</button>
+      <button id="demo">Demonstração</button>
+    </div>
+    <div id="log" aria-live="polite">Pronto.</div>
+    <img id="peek" alt="O que o Claude veria" hidden>
+  </div>
+</aside>
+</main>
+
+<style>
+dialog{border:0;border-radius:16px;padding:16px;max-width:min(92vw,560px);background:var(--panel);color:var(--ink)}
+dialog img{width:100%;border-radius:10px;border:1px solid var(--line)}
+dialog::backdrop{background:rgba(0,0,0,.55)}
+</style>
+<dialog id="dlg">
+  <p class="note">Segure (ou clique com o botão direito) na imagem para salvá-la.</p>
+  <img id="outImg" alt="Seu desenho">
+  <div class="row" style="margin-top:10px;justify-content:flex-end"><button id="close">Fechar</button></div>
+</dialog>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const W=1080,H=1080,KEY='atelie-claude-v1';
+const view=$('view'),over=$('over'),vx=view.getContext('2d',{willReadFrequently:true}),ox=over.getContext('2d');
+view.width=over.width=W;view.height=over.height=H;
+
+const TOOLS=[['brush','Pincel'],['eraser','Borracha'],['fill','Balde'],['line','Linha'],['rect','Retângulo'],['ellipse','Elipse'],['pick','Conta-gotas']];
+const COLORS=['#1b1c20','#ffffff','#ff5a36','#ffc93c','#3f9b4a','#2e7dd7','#8a4fd8','#7a4b2a','#f2a7c3','#9aa0a6'];
+const st={tool:'brush',color:'#1b1c20',size:12,alpha:1,fillShape:false,layers:[],cur:0};
+const undoS=[],redoS=[];
+
+function mk(name){const c=document.createElement('canvas');c.width=W;c.height=H;return{name,c,x:c.getContext('2d',{willReadFrequently:true}),vis:true}}
+const L=()=>st.layers[st.cur];
+function render(){vx.globalCompositeOperation='source-over';vx.globalAlpha=1;vx.fillStyle='#fff';vx.fillRect(0,0,W,H);for(const l of st.layers)if(l.vis)vx.drawImage(l.c,0,0)}
+
+function snap(){const l=L();undoS.push({l,img:l.x.getImageData(0,0,W,H)});if(undoS.length>30)undoS.shift();redoS.length=0;btns()}
+function swap(from,to){const u=from.pop();if(!u)return;to.push({l:u.l,img:u.l.x.getImageData(0,0,W,H)});u.l.x.putImageData(u.img,0,0);render();save();btns()}
+const doUndo=()=>swap(undoS,redoS),doRedo=()=>swap(redoS,undoS);
+function btns(){$('undo').disabled=!undoS.length;$('redo').disabled=!redoS.length}
+
+function strokePath(ctx,pts,color,size,alpha,erase){
+  if(!pts||!pts.length)return;
+  ctx.save();ctx.globalAlpha=alpha;ctx.globalCompositeOperation=erase?'destination-out':'source-over';
+  ctx.strokeStyle=ctx.fillStyle=color;ctx.lineWidth=size;ctx.lineCap=ctx.lineJoin='round';ctx.beginPath();
+  if(pts.length===1){ctx.arc(pts[0][0],pts[0][1],size/2,0,Math.PI*2);ctx.fill()}
+  else{ctx.moveTo(pts[0][0],pts[0][1]);
+    for(let i=1;i<pts.length-1;i++){const mx=(pts[i][0]+pts[i+1][0])/2,my=(pts[i][1]+pts[i+1][1])/2;ctx.quadraticCurveTo(pts[i][0],pts[i][1],mx,my)}
+    const e=pts[pts.length-1];ctx.lineTo(e[0],e[1]);ctx.stroke()}
+  ctx.restore()}
+
+function shape(ctx,kind,a,b,color,size,alpha,fill){
+  ctx.save();ctx.globalAlpha=alpha;ctx.strokeStyle=ctx.fillStyle=color;ctx.lineWidth=size;ctx.lineCap=ctx.lineJoin='round';ctx.beginPath();
+  if(kind==='line'){ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1])}
+  else if(kind==='rect'){ctx.rect(a[0],a[1],b[0]-a[0],b[1]-a[1])}
+  else{ctx.ellipse((a[0]+b[0])/2,(a[1]+b[1])/2,Math.abs(b[0]-a[0])/2,Math.abs(b[1]-a[1])/2,0,0,Math.PI*2)}
+  if(fill&&kind!=='line')ctx.fill();else ctx.stroke();
+  ctx.restore()}
+
+function rgb(h){const n=parseInt(h.slice(1),16);return[n>>16&255,n>>8&255,n&255]}
+function flood(l,x,y,color,alpha){
+  if(x<0||y<0||x>=W||y>=H)return;
+  render();
+  const src=vx.getImageData(0,0,W,H).data,out=l.x.getImageData(0,0,W,H),d=out.data;
+  const i0=(y*W+x)*4,t0=src[i0],t1=src[i0+1],t2=src[i0+2];
+  const [r,g,b]=rgb(color),a=Math.round(alpha*255),tol=60;
+  const seen=new Uint8Array(W*H),stack=[y*W+x];
+  while(stack.length){const p=stack.pop();if(seen[p])continue;seen[p]=1;const i=p*4;
+    if(Math.abs(src[i]-t0)+Math.abs(src[i+1]-t1)+Math.abs(src[i+2]-t2)>tol)continue;
+    d[i]=r;d[i+1]=g;d[i+2]=b;d[i+3]=Math.max(d[i+3],a);
+    const px=p%W;if(px>0)stack.push(p-1);if(px<W-1)stack.push(p+1);if(p>=W)stack.push(p-W);if(p<W*H-W)stack.push(p+W)}
+  l.x.putImageData(out,0,0)}
+
+/* desenho com o dedo / mouse */
+function pos(e){const r=over.getBoundingClientRect();return[(e.clientX-r.left)*W/r.width,(e.clientY-r.top)*H/r.height]}
+let drag=null;
+over.addEventListener('pointerdown',e=>{
+  e.preventDefault();const p=pos(e);
+  if(!L().vis){note('A camada atual está oculta.');return}
+  if(st.tool==='pick'){render();const d=vx.getImageData(p[0]|0,p[1]|0,1,1).data;setColor('#'+[d[0],d[1],d[2]].map(v=>v.toString(16).padStart(2,'0')).join(''));return}
+  if(st.tool==='fill'){snap();flood(L(),p[0]|0,p[1]|0,st.color,st.alpha);render();save();return}
+  over.setPointerCapture(e.pointerId);snap();drag={pts:[p],a:p};
+  if(st.tool==='eraser'){strokePath(L().x,[p],'#000',st.size,1,true);render()}
+  else move(p)});
+over.addEventListener('pointermove',e=>{if(!drag)return;const evs=e.getCoalescedEvents?e.getCoalescedEvents():[e];for(const ev of evs)move(pos(ev))});
+function move(p){
+  const t=st.tool,last=drag.pts[drag.pts.length-1];
+  if(t==='brush'||t==='eraser'){if(drag.pts.length>1&&Math.hypot(p[0]-last[0],p[1]-last[1])<1.5)return;drag.pts.push(p)}
+  ox.clearRect(0,0,W,H);
+  if(t==='brush')strokePath(ox,drag.pts,st.color,st.size,st.alpha,false);
+  else if(t==='eraser'){strokePath(L().x,[last,p],'#000',st.size,1,true);render()}
+  else shape(ox,t,drag.a,p,st.color,st.size,st.alpha,st.fillShape)}
+function up(e){if(!drag)return;const t=st.tool,p=e&&e.clientX!==undefined?pos(e):drag.pts[drag.pts.length-1];
+  if(t==='brush')strokePath(L().x,drag.pts,st.color,st.size,st.alpha,false);
+  else if(t!=='eraser')shape(L().x,t,drag.a,p,st.color,st.size,st.alpha,st.fillShape);
+  ox.clearRect(0,0,W,H);drag=null;render();save()}
+over.addEventListener('pointerup',up);over.addEventListener('pointercancel',up);
+
+/* ferramentas e opções */
+$('tools').innerHTML=TOOLS.map(([k,n])=>`<button data-t="${k}" aria-pressed="${k===st.tool}">${n}</button>`).join('');
+$('tools').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;st.tool=b.dataset.t;for(const x of $('tools').children)x.setAttribute('aria-pressed',x===b)});
+$('swatches').innerHTML=COLORS.map(c=>`<button data-c="${c}" style="background:${c}" aria-label="Cor ${c}"></button>`).join('');
+$('swatches').addEventListener('click',e=>{const b=e.target.closest('button');if(b)setColor(b.dataset.c)});
+function setColor(c){st.color=c;$('color').value=c;for(const b of $('swatches').children)b.setAttribute('aria-pressed',b.dataset.c===c)}
+$('color').addEventListener('input',e=>setColor(e.target.value));
+$('size').addEventListener('input',e=>{st.size=+e.target.value;$('sizeV').textContent=st.size});
+$('alpha').addEventListener('input',e=>{st.alpha=e.target.value/100;$('alphaV').textContent=e.target.value+'%'});
+$('fillShape').addEventListener('change',e=>st.fillShape=e.target.checked);
+$('undo').onclick=doUndo;$('redo').onclick=doRedo;
+addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'&&e.target.tagName!=='TEXTAREA'){e.preventDefault();e.shiftKey?doRedo():doUndo()}});
+
+/* camadas */
+function addLayer(name){st.layers.splice(st.cur+1,0,mk(name||'Camada '+(st.layers.length+1)));st.cur=st.layers.length===1?0:st.cur+1;renderLayers();save()}
+function renderLayers(){
+  const ul=$('layers');ul.innerHTML='';
+  st.layers.map((l,i)=>({l,i})).reverse().forEach(({l,i})=>{
+    const li=document.createElement('li');
+    const eye=document.createElement('button');eye.className='eye';eye.textContent=l.vis?'👁':'—';eye.setAttribute('aria-label',(l.vis?'Ocultar ':'Mostrar ')+l.name);
+    eye.onclick=()=>{l.vis=!l.vis;render();renderLayers();save()};
+    const nm=document.createElement('button');nm.className='nm';nm.textContent=l.name;nm.setAttribute('aria-pressed',i===st.cur);
+    nm.onclick=()=>{st.cur=i;renderLayers()};
+    li.append(eye,nm);ul.append(li)});
+  $('lDel').disabled=st.layers.length<2}
+function moveLayer(d){const j=st.cur+d;if(j<0||j>=st.layers.length)return;const a=st.layers;[a[st.cur],a[j]]=[a[j],a[st.cur]];st.cur=j;render();renderLayers();save()}
+$('lAdd').onclick=()=>addLayer();
+$('lUp').onclick=()=>moveLayer(1);$('lDown').onclick=()=>moveLayer(-1);
+$('lDel').onclick=()=>{if(st.layers.length<2)return;const gone=st.layers.splice(st.cur,1)[0];for(const s of[undoS,redoS])for(let k=s.length-1;k>=0;k--)if(s[k].l===gone)s.splice(k,1);st.cur=Math.max(0,st.cur-1);render();renderLayers();btns();save()};
+$('lClear').onclick=()=>{snap();L().x.clearRect(0,0,W,H);render();save()};
+
+/* abas */
+$('tabL').onclick=()=>tab(true);$('tabA').onclick=()=>tab(false);
+function tab(l){$('paneL').hidden=!l;$('paneA').hidden=l;$('tabL').setAttribute('aria-pressed',l);$('tabA').setAttribute('aria-pressed',!l)}
+
+/* salvar */
+$('export').onclick=()=>{render();$('outImg').src=view.toDataURL('image/png');$('dlg').showModal()};
+$('close').onclick=()=>$('dlg').close();
+
+/* API: mãos e olhos do Claude */
+function exec(c){
+  const col=c.color||st.color,sz=c.size??st.size,al=c.opacity??1;
+  switch(c.op){
+    case'stroke':snap();strokePath(L().x,c.points,col,sz,al,false);return'traço ok';
+    case'erase':snap();strokePath(L().x,c.points,'#000',sz,1,true);return'apagado';
+    case'line':snap();shape(L().x,'line',c.from,c.to,col,sz,al);return'linha ok';
+    case'rect':snap();shape(L().x,'rect',[c.x,c.y],[c.x+c.w,c.y+c.h],col,sz,al,c.fill);return'retângulo ok';
+    case'ellipse':snap();shape(L().x,'ellipse',[c.cx-c.rx,c.cy-c.ry],[c.cx+c.rx,c.cy+c.ry],col,sz,al,c.fill);return'elipse ok';
+    case'fill':snap();flood(L(),Math.round(c.x),Math.round(c.y),col,al);return'balde ok';
+    case'layer_add':addLayer(c.name);return'camada criada: '+L().name;
+    case'layer_select':if(!st.layers[c.index])throw Error('camada não existe');st.cur=c.index;return'camada atual: '+L().name;
+    case'clear':snap();L().x.clearRect(0,0,W,H);return'camada limpa';
+    case'undo':doUndo();return'desfeito';
+    default:throw Error('op desconhecida: '+c.op)}}
+const api={
+  run(cmds){if(!Array.isArray(cmds))cmds=[cmds];const out=cmds.map(c=>{try{return exec(c)}catch(err){return'erro: '+err.message}});render();renderLayers();save();return out},
+  look(size){render();if(!size||size>=W)return view.toDataURL('image/png');const c=document.createElement('canvas');c.width=c.height=size;const x=c.getContext('2d');x.imageSmoothingQuality='high';x.drawImage(view,0,0,size,size);return c.toDataURL('image/png')},
+  info(){return{width:W,height:H,current:st.cur,layers:st.layers.map((l,i)=>({index:i,name:l.name,visible:l.vis}))}}
+};
+window.drawAPI=api;
+
+const SAMPLE=[
+  {op:'ellipse',cx:540,cy:540,rx:200,ry:200,color:'#ffc93c',fill:true},
+  {op:'stroke',points:[[440,600],[490,650],[540,665],[590,650],[640,600]],color:'#1b1c20',size:14},
+  {op:'ellipse',cx:470,cy:480,rx:22,ry:30,color:'#1b1c20',fill:true},
+  {op:'ellipse',cx:610,cy:480,rx:22,ry:30,color:'#1b1c20',fill:true}
+];
+$('cmd').value=JSON.stringify(SAMPLE,null,1);
+function note(s){$('log').textContent=s}
+$('run').onclick=()=>{let cmds;try{cmds=JSON.parse($('cmd').value)}catch(err){note('JSON inválido: '+err.message);return}note(api.run(cmds).join('\n'))};
+$('look').onclick=()=>{const url=api.look();$('peek').src=url;$('peek').hidden=false;note('Imagem PNG '+W+'×'+H+' (~'+Math.round(url.length*0.75/1024)+' KB). É isto que o Claude recebe.')};
+
+const DEMO=[
+  {op:'layer_add',name:'Demo do Claude'},
+  {op:'rect',x:0,y:0,w:1080,h:760,color:'#cfeeff',fill:true},
+  {op:'rect',x:0,y:760,w:1080,h:320,color:'#7cc35a',fill:true},
+  {op:'ellipse',cx:860,cy:190,rx:90,ry:90,color:'#ffc93c',fill:true},
+  {op:'rect',x:300,y:480,w:360,h:300,color:'#f2e2c4',fill:true},
+  {op:'rect',x:300,y:480,w:360,h:300,color:'#3b2f2f',size:8},
+  {op:'stroke',points:[[270,490],[480,300],[690,490],[270,490]],color:'#3b2f2f',size:10},
+  {op:'fill',x:480,y:420,color:'#d9482b'},
+  {op:'rect',x:440,y:620,w:90,h:160,color:'#7a4b2a',fill:true},
+  {op:'rect',x:340,y:540,w:80,h:70,color:'#9fd8ff',fill:true},
+  {op:'rect',x:340,y:540,w:80,h:70,color:'#3b2f2f',size:6},
+  {op:'rect',x:800,y:600,w:50,h:180,color:'#7a4b2a',fill:true},
+  {op:'ellipse',cx:825,cy:560,rx:110,ry:100,color:'#3f9b4a',fill:true},
+  {op:'stroke',points:[[120,820],[130,790],[140,820],[150,795],[160,820]],color:'#3f7f3a',size:6}
+];
+let demoT=null;
+$('demo').onclick=()=>{clearTimeout(demoT);let i=0;const lines=[];
+  const step=()=>{if(i>=DEMO.length){lines.push('Fim. Isso foi feito só com comandos.');note(lines.join('\n'));return}
+    const c=DEMO[i++];lines.push(c.op+': '+api.run([c])[0]);note(lines.join('\n'));$('log').scrollTop=1e6;demoT=setTimeout(step,380)};
+  step()};
+
+/* guardar no navegador */
+let saveT=null;
+function save(){clearTimeout(saveT);saveT=setTimeout(()=>{try{localStorage.setItem(KEY,JSON.stringify({cur:st.cur,layers:st.layers.map(l=>({name:l.name,vis:l.vis,img:l.c.toDataURL()}))}))}catch(e){}},800)}
+async function load(){
+  let data=null;try{data=JSON.parse(localStorage.getItem(KEY))}catch(e){}
+  if(data&&data.layers&&data.layers.length){
+    for(const s of data.layers){const l=mk(String(s.name));l.vis=s.vis!==false;
+      await new Promise(r=>{const im=new Image();im.onload=()=>{l.x.drawImage(im,0,0);r()};im.onerror=r;im.src=s.img});st.layers.push(l)}
+    st.cur=Math.min(data.cur|0,st.layers.length-1)}
+  else st.layers.push(mk('Camada 1'));
+  render();renderLayers();btns();setColor(st.color)}
+load();
+
+/* ponte com o servidor MCP */
+const conn=$('conn');let alive=false;
+let key='';try{const h=new URLSearchParams(location.hash.slice(1)).get('k');if(h){localStorage.setItem('atelie-key',h);history.replaceState(null,'',location.pathname)}key=localStorage.getItem('atelie-key')||''}catch(e){}
+function connect(){
+  if(window.ATELIE.token&&!key){conn.textContent='Claude: falta a chave (abra o link com #k=SUA-CHAVE)';return}
+  let ws;try{ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/?k='+encodeURIComponent(key))}catch(e){return}
+  ws.onopen=()=>{alive=true;conn.textContent='Claude: conectado';conn.style.color='#3f9b4a'};
+  ws.onclose=()=>{conn.textContent=alive?'Claude: desconectado':'Claude: tentando conectar (confira a chave)';conn.style.color='';alive=false;setTimeout(connect,3000)};
+  ws.onmessage=ev=>{let m;try{m=JSON.parse(ev.data)}catch(e){return}
+    const reply=o=>ws.send(JSON.stringify(Object.assign({id:m.id},o)));
+    try{
+      if(m.type==='run'){const r=api.run(m.cmds);note('Claude:\n'+r.join('\n'));reply({result:r})}
+      else if(m.type==='look'){conn.textContent='Claude: olhando a tela';setTimeout(()=>{if(alive)conn.textContent='Claude: conectado'},1200);reply({result:api.look(m.size)})}
+      else if(m.type==='info')reply({result:api.info()});
+      else reply({error:'tipo desconhecido'})
+    }catch(e){reply({error:e.message})}};
+}
+if(window.ATELIE)connect();else conn.textContent='Abra pelo endereço do servidor para conectar';
+}
+</script>
+</body>
+</html>

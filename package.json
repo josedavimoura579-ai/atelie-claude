@@ -1,0 +1,7 @@
+{
+  "name": "atelie-claude",
+  "version": "0.2.0",
+  "type": "module",
+  "scripts": { "start": "node server.mjs" },
+  "engines": { "node": ">=18" }
+}
